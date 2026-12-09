@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>AI Look Remover</title>
+<style>
+:root{--bg:#141414;--panel:#1d1d1d;--line:#2c2c2c;--fg:#e6e6e6;--mute:#8a8a8a;--acc:#5fb4ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 system-ui,Segoe UI,sans-serif;display:flex;height:100vh}
+#stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;min-width:0;position:relative}
+#wrap{position:relative;max-width:100%;max-height:calc(100vh - 90px)}
+canvas{display:block;max-width:100%;max-height:calc(100vh - 90px)}
+#split{position:absolute;top:0;bottom:0;width:2px;background:#fff8;cursor:ew-resize}
+#split:after{content:'';position:absolute;top:50%;left:-9px;width:20px;height:20px;border-radius:50%;background:#fff;transform:translateY(-50%)}
+.lbl{position:absolute;top:8px;padding:2px 8px;background:#000a;border-radius:4px;font-size:12px}
+#controls{display:flex;gap:10px;align-items:center;margin-top:10px}
+button{background:#2a2a2a;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--acc)}button.on{border-color:var(--acc);color:var(--acc)}
+aside{width:340px;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px;overflow:auto}
+h2{font-size:14px;margin:0 0 10px}h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:16px 0 6px}
+.row{display:grid;grid-template-columns:96px 1fr 52px;gap:8px;align-items:center;margin:6px 0}
+.row span:last-child{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+#presets{display:flex;flex-wrap:wrap;gap:6px}
+textarea{width:100%;height:96px;background:#111;color:#cfe8ff;border:1px solid var(--line);border-radius:6px;font:11px/1.4 Consolas,monospace;padding:8px;resize:vertical}
+#drop{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--mute)}
+.hint{color:var(--mute);font-size:12px}
+#mine{display:flex;flex-wrap:wrap;gap:6px}#mine .p{display:inline-flex}#mine .p button:first-child{border-radius:6px 0 0 6px}
+#mine .p button.x{border-radius:0 6px 6px 0;border-left:0;padding:6px 7px;color:var(--mute)}#mine .p button.x:hover{color:#ff7b7b;border-color:#ff7b7b}
+#exp{margin:12px 0 4px}button.big{width:100%;padding:10px;font-size:14px;background:#1d3a55;border-color:#2f6b9e}
+button:disabled{opacity:.45;cursor:default}#expMsg a{color:var(--acc)}
+</style></head><body>
+<div id="stage">
+  <div id="wrap"><canvas id="cv"></canvas><div id="split"></div>
+    <div class="lbl" style="left:8px">Original</div><div class="lbl" style="right:8px">Graded</div></div>
+  <div id="controls">
+    <button id="play">Pause</button>
+    <button id="snd" title="Sound on / off">🔇 Sound off</button>
+    <button id="splitBtn" class="on">Split view</button>
+    <label class="hint">Video or photo: <input type="file" id="file" accept="video/*,image/*"></label>
+  </div>
+  <div id="drop"><b style="font-size:16px">Drop a video or photo here</b>or use the file button below.</div>
+</div>
+<aside>
+  <h2>AI Look Remover</h2>
+  <div class="hint">Drag the white divider to compare. Values map 1:1 to the ffmpeg filter below.</div>
+  <div id="exp"><button id="export" class="big">⬇ Export graded video</button>
+   <div class="hint" id="expMsg">Renders the full clip with ffmpeg (crf 18, audio kept) and downloads it.</div></div>
+  <h3>Reference match</h3>
+  <div class="hint">Upload a film still. The video's black / shadow / mid / light / highlight points are matched to it per colour channel, then your look below goes on top. Plain statistics, no AI.</div>
+  <div style="display:flex;gap:6px;margin-top:8px"><button id="refBtn">⬆ Upload reference…</button><button id="refRe" disabled>Re-match</button><button id="refClear" disabled>Clear</button>
+   <input type="file" id="refFile" accept="image/*" style="display:none"></div>
+  <img id="refThumb" style="display:none;width:100%;margin-top:8px;border-radius:6px;border:1px solid var(--line)">
+  <div class="row"><span>Match strength</span><input type="range" id="mStr" min="0" max="1" step="0.05" value="1"><span id="mStrV">1.00</span></div>
+  <div class="hint" id="refMsg">No reference loaded.</div>
+  <h3>Presets</h3><div id="presets"></div>
+  <h3>My presets</h3><div id="mine"></div>
+  <div style="display:flex;gap:6px;margin-top:8px"><button id="save">＋ Save current as…</button><button id="update" disabled>Overwrite selected</button></div>
+  <h3>Tone</h3><div id="tone"></div>
+  <h3>Color</h3><div id="color"></div>
+  <h3>Texture</h3><div id="tex"></div>
+  <h3>ffmpeg filter</h3>
+  <textarea id="out" readonly></textarea>
+  <div style="display:flex;gap:6px;margin-top:6px"><button id="copy">Copy</button><span class="hint" id="copied"></span></div>
+</aside>
+<video id="vid" src="src.mp4" loop muted playsinline crossorigin="anonymous" style="display:none"></video>
+<script>
+const P={ // key:[label,min,max,step,group]
+ exp:['Exposure (stops)',-1.5,1.5,0.05,'tone'],
+ con:['Contrast',0.7,1.2,0.01,'tone'], gam:['Gamma',0.85,1.2,0.01,'tone'],
+ blk:['Black lift',0,0.12,0.005,'tone'], wht:['White level',0.85,1,0.005,'tone'], s:['S-curve',-0.04,0.06,0.005,'tone'],
+ sat:['Saturation',0.5,1.3,0.01,'color'],
+ shR:['Shadow R',-0.08,0.08,0.002,'color'], shG:['Shadow G',-0.08,0.08,0.002,'color'], shB:['Shadow B',-0.08,0.08,0.002,'color'],
+ miR:['Mid R',-0.08,0.08,0.002,'color'], miG:['Mid G',-0.08,0.08,0.002,'color'], miB:['Mid B',-0.08,0.08,0.002,'color'],
+ hiR:['High R',-0.08,0.08,0.002,'color'],
+ blur:['Soften (σ)',0,1.5,0.05,'tex'], grain:['Grain',0,16,0.5,'tex']};
+const PRE={
+ 'Original':{con:1,gam:1,blk:0,wht:1,s:0,sat:1,shR:0,shG:0,shB:0,miR:0,miG:0,miB:0,hiR:0,blur:0,grain:0},
+ 'Faded film':{con:0.86,gam:1.04,blk:0.06,wht:0.93,s:0,sat:0.78,shR:-0.03,shG:0.02,shB:0.02,miR:-0.02,miG:0.01,miB:0,hiR:-0.01,blur:0.6,grain:7},
+ 'Subtle film':{con:0.94,gam:1.01,blk:0.03,wht:0.96,s:0.02,sat:0.88,shR:-0.02,shG:0.012,shB:0.015,miR:-0.012,miG:0.006,miB:0,hiR:0,blur:0.5,grain:6},
+ 'Balanced':{con:0.9,gam:1.03,blk:0.045,wht:0.945,s:0.01,sat:0.82,shR:-0.026,shG:0.016,shB:0.018,miR:-0.016,miG:0.008,miB:0,hiR:-0.006,blur:0.55,grain:6.5},
+ 'Faded, more colour':{con:0.87,gam:1.03,blk:0.055,wht:0.94,s:0.01,sat:0.9,shR:-0.025,shG:0.015,shB:0.02,miR:-0.01,miG:0.005,miB:0,hiR:-0.008,blur:0.6,grain:7},
+ 'Neutral real':{con:0.9,gam:1.02,blk:0.04,wht:0.95,s:0.01,sat:0.84,shR:0,shG:0.006,shB:0,miR:0,miG:0.004,miB:0,hiR:0,blur:0.5,grain:6},
+ 'Deep blacks':{con:0.9,gam:1.02,blk:0.025,wht:0.94,s:0.025,sat:0.8,shR:-0.03,shG:0.02,shB:0.02,miR:-0.02,miG:0.01,miB:0,hiR:-0.01,blur:0.6,grain:7},
+};
+let V={exp:0,...PRE['Balanced']};
+const rows={};
+for(const k in P){const[l,mn,mx,st,g]=P[k];const d=document.createElement('div');d.className='row';
+ d.innerHTML=`<span>${l}</span><input type=range min=${mn} max=${mx} step=${st}><span></span>`;
+ const r=d.querySelector('input'),o=d.lastElementChild;r.oninput=()=>{V[k]=+r.value;sync(false)};
+ rows[k]={r,o};document.getElementById(g).appendChild(d);}
+let cur='Balanced',curMine=false,MINE={};
+function pick(n,vals,mine,b){V={exp:0,...vals};cur=n;curMine=mine;sync(true);
+ document.querySelectorAll('#presets button,#mine .p button:first-child').forEach(x=>x.classList.toggle('on',x===b));
+ document.getElementById('update').disabled=!mine;}
+for(const n in PRE){const b=document.createElement('button');b.textContent=n;b.onclick=()=>pick(n,PRE[n],false,b);
+ if(n===cur)b.classList.add('on');document.getElementById('presets').appendChild(b);}
+function drawMine(){const box=document.getElementById('mine');box.innerHTML='';
+ const names=Object.keys(MINE);if(!names.length){box.innerHTML='<span class="hint">None yet — tune the sliders, then Save.</span>';return}
+ for(const n of names){const w=document.createElement('span');w.className='p';
+  const b=document.createElement('button');b.textContent=n;b.onclick=()=>pick(n,MINE[n].v,true,b);if(curMine&&n===cur)b.classList.add('on');
+  const x=document.createElement('button');x.className='x';x.textContent='×';x.title='Delete';
+  x.onclick=()=>{if(confirm(`Delete preset "${n}"?`)){delete MINE[n];if(cur===n)curMine=false;persist()}};
+  w.append(b,x);box.appendChild(w);}}
+async function persist(){await fetch('/api/presets',{method:'POST',body:JSON.stringify(MINE)});drawMine()}
+fetch('/api/presets').then(r=>r.json()).then(j=>{MINE=j;drawMine()}).catch(()=>{document.getElementById('mine').innerHTML='<span class="hint">Server not running — start server.py to save presets.</span>'});
+document.getElementById('save').onclick=()=>{const n=(prompt('Preset name:',curMine?cur+' 2':'')||'').trim();if(!n)return;
+ if(MINE[n]&&!confirm(`"${n}" exists. Overwrite?`))return;MINE[n]={v:{...V},filter:filter(),saved:new Date().toISOString()};cur=n;curMine=true;persist();
+ document.querySelectorAll('#presets button').forEach(x=>x.classList.remove('on'));document.getElementById('update').disabled=false};
+document.getElementById('update').onclick=()=>{if(!curMine)return;MINE[cur]={v:{...V},filter:filter(),saved:new Date().toISOString()};persist();
+ const m=document.getElementById('copied');m.textContent=`saved "${cur}"`;setTimeout(()=>m.textContent='',2000)};
+const f=(x,d=3)=>(+x).toFixed(d).replace(/\.?0+$/,'')||'0';
+// --- Reference match (layer 1: balance the clip to a still; the look sliders sit on top)
+let M=null; // {pts:[[x,y]..] x3 (0-1), msat}
+function effPts(c){const k=mStrength();return M.pts[c].map(([x,y])=>[x,x+(y-x)*k])}
+function mStrength(){return +document.getElementById('mStr').value}
+function lutExpr(pts){ // exact piecewise-linear, same as the preview shader
+ let e=`${f(pts[pts.length-1][1]*255,2)}`;
+ for(let i=pts.length-2;i>=0;i--){const[x0,y0]=pts[i],[x1,y1]=pts[i+1];const sl=(y1-y0)/Math.max(x1-x0,1e-4);
+  e=`if(lt(val,${f(x1*255,2)}),${f(y0*255,2)}+(val-${f(x0*255,2)})*${f(sl,4)},${e})`;}
+ return `'clip(${e},0,255)'`;}
+function matchFilter(){if(!M)return[];const p=[`lutrgb=r=${lutExpr(effPts(0))}:g=${lutExpr(effPts(1))}:b=${lutExpr(effPts(2))}`];
+ const ms=1+(M.msat-1)*mStrength();if(Math.abs(ms-1)>0.005)p.push(`eq=saturation=${f(ms)}`);return p;}
+function filter(){const s=V.s,p=[...matchFilter()];
+ if(V.exp){const g=f(Math.pow(2,V.exp),4);p.push(`colorchannelmixer=rr=${g}:gg=${g}:bb=${g}`);}
+ p.push(`eq=contrast=${f(V.con)}:saturation=${f(V.sat)}:gamma=${f(V.gam)}`);
+ p.push(`curves=all='0/${f(V.blk)} 0.25/${f(0.25-s+V.blk*0.75,4)} 0.5/${f(0.5*(V.wht-V.blk)+V.blk,4)} 0.75/${f(Math.min(1,0.75+s)*(V.wht-V.blk)+V.blk,4)} 1/${f(V.wht)}'`);
+ const cb=[['rs',V.shR],['gs',V.shG],['bs',V.shB],['rm',V.miR],['gm',V.miG],['bm',V.miB],['rh',V.hiR]].filter(x=>x[1]!=0).map(x=>`${x[0]}=${f(x[1])}`);
+ if(cb.length)p.push('colorbalance='+cb.join(':'));
+ if(V.blur>0)p.push(`gblur=sigma=${f(V.blur,2)}`);
+ if(V.grain>0)p.push(`noise=alls=${f(V.grain,1)}:allf=t`);
+ return p.join(',');}
+function sync(sl){for(const k in P){if(sl)rows[k].r.value=V[k];rows[k].o.textContent=(+V[k]).toFixed(P[k][3]<0.01?3:2)}
+ document.getElementById('out').value=filter();}
+sync(true);
+document.getElementById('copy').onclick=()=>{navigator.clipboard.writeText(filter());document.getElementById('copied').textContent='copied — use it with ffmpeg -vf "…"'};
+
+// --- WebGL
+const cv=document.getElementById('cv'),gl=cv.getContext('webgl',{preserveDrawingBuffer:false});
+const vs=`attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0,1);}`;
+const fs=`precision highp float;varying vec2 uv;uniform sampler2D t;uniform vec2 res;uniform float split,exp_,con,sat,gam,blk,wht,s,blur,grain,time;
+uniform vec3 sh,mi,hi;
+uniform float mOn,msat,rx[8],ry[8],gx[8],gy[8],bx[8],by[8];
+float pwl(float v,float X[8],float Y[8]){for(int i=0;i<7;i++){if(v<=X[i+1])return mix(Y[i],Y[i+1],clamp((v-X[i])/max(X[i+1]-X[i],1e-4),0.,1.));}return Y[7];}
+float rnd(vec2 c){return fract(sin(dot(c,vec2(12.9898,78.233))+time)*43758.5453);}
+float crv(float x){ // piecewise linear through the same 5 points as ffmpeg curves (approx)
+ float y0=blk,y1=.25-s+blk*.75,y2=.5*(wht-blk)+blk,y3=min(1.,.75+s)*(wht-blk)+blk,y4=wht;
+ if(x<.25)return mix(y0,y1,x/.25);if(x<.5)return mix(y1,y2,(x-.25)/.25);if(x<.75)return mix(y2,y3,(x-.5)/.25);return mix(y3,y4,(x-.75)/.25);}
+vec3 samp(vec2 u){if(blur<=0.)return texture2D(t,u).rgb;vec3 a=vec3(0);float w=0.;
+ for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++){vec2 o=vec2(i,j);float k=exp(-dot(o,o)/(2.*blur*blur));a+=texture2D(t,u+o/res).rgb*k;w+=k;}return a/w;}
+float cbw(float v,float b,int m){float A=4.,sc=.7;
+ if(m==0)return clamp((v-b)*-A+.5,0.,1.)*sc;
+ if(m==1)return clamp((v-b)*A+.5,0.,1.)*clamp((v+b-1.)*-A+.5,0.,1.)*sc;
+ return clamp((v+b-1.)*A+.5,0.,1.)*sc;}
+void main(){
+ if(uv.x<split){gl_FragColor=vec4(texture2D(t,uv).rgb,1);return;}
+ vec3 c=texture2D(t,uv).rgb;
+ if(mOn>.5){c=clamp(vec3(pwl(c.r,rx,ry),pwl(c.g,gx,gy),pwl(c.b,bx,by)),0.,1.);float ml=dot(c,vec3(.299,.587,.114));c=clamp(mix(vec3(ml),c,msat),0.,1.);}
+ c=clamp(c*exp2(exp_),0.,1.);
+ c=(c-.5)*con+.5; float l=dot(c,vec3(.299,.587,.114)); c=mix(vec3(l),c,sat);
+ c=pow(clamp(c,0.,1.),vec3(1./gam));
+ c=vec3(crv(c.r),crv(c.g),crv(c.b));
+ vec3 d;for(int i=0;i<3;i++){float v=c[i];d[i]=sh[i]*cbw(v,.333,0)+mi[i]*cbw(v,.333,1)+hi[i]*cbw(v,.333,2);}
+ c+=d;
+ if(blur>0.){vec3 b0=texture2D(t,uv).rgb;vec3 b1=samp(uv);c+=b1-b0;}
+ c+=(rnd(uv*res)-.5)*2.*grain/255.;
+ gl_FragColor=vec4(clamp(c,0.,1.),1);}`;
+function sh_(ty,src){const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);return s}
+const pr=gl.createProgram();gl.attachShader(pr,sh_(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh_(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
+const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);
+[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(p=>gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE));
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+const U=n=>gl.getUniformLocation(pr,n);
+const vid=document.getElementById('vid');let split=0.5,splitOn=true,ok=false;
+let isImg=false;const pic=new Image();
+function frame(){const S=isImg?pic:vid,W=isImg?pic.naturalWidth:vid.videoWidth,Hh=isImg?pic.naturalHeight:vid.videoHeight;
+ if(isImg?(pic.complete&&W>0):vid.readyState>=2){
+ if(cv.width!==W||cv.height!==Hh){cv.width=W;cv.height=Hh;gl.viewport(0,0,cv.width,cv.height)}
+ try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,S);ok=true;document.getElementById('drop').style.display='none'}
+ catch(e){document.getElementById('drop').style.display='flex';requestAnimationFrame(frame);return}
+ gl.uniform2f(U('res'),cv.width,cv.height);gl.uniform1f(U('split'),splitOn?split:0);
+ gl.uniform1f(U('exp_'),V.exp||0);
+ gl.uniform1f(U('mOn'),M?1:0);
+ if(M){const nm=[['rx','ry'],['gx','gy'],['bx','by']];for(let c=0;c<3;c++){const q=effPts(c);while(q.length<8)q.push(q[q.length-1]);
+   gl.uniform1fv(U(nm[c][0]),q.map(a=>a[0]));gl.uniform1fv(U(nm[c][1]),q.map(a=>a[1]));}
+  gl.uniform1f(U('msat'),1+(M.msat-1)*mStrength());}
+ for(const k of['con','sat','gam','blk','wht','s','blur','grain'])gl.uniform1f(U(k),V[k]);
+ gl.uniform3f(U('sh'),V.shR,V.shG,V.shB);gl.uniform3f(U('mi'),V.miR,V.miG,V.miB);gl.uniform3f(U('hi'),V.hiR,0,0);
+ gl.uniform1f(U('time'),performance.now()%1000);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+ const sp=document.getElementById('split');sp.style.display=splitOn?'block':'none';sp.style.left=(split*cv.clientWidth-1)+'px';}
+ requestAnimationFrame(frame);}
+vid.play().catch(()=>{});requestAnimationFrame(frame);
+vid.onerror=()=>document.getElementById('drop').style.display='flex';
+let curFile=null,refImg=null;
+function load(file){curFile=file;const u=URL.createObjectURL(file);
+ if(file.type.startsWith('image/')){isImg=true;vid.pause();pic.onload=()=>{if(refImg)computeMatch()};pic.src=u;}
+ else{isImg=false;vid.removeAttribute('crossorigin');vid.src=u;vid.play();if(refImg)setTimeout(computeMatch,300)}
+ document.getElementById('export').textContent=isImg?'⬇ Export graded photo':'⬇ Export graded video';}
+// ---- reference match maths
+const W2=480;
+function grab(src,w,h){const c=document.createElement('canvas');c.width=W2;c.height=Math.round(W2*h/w);const x=c.getContext('2d');x.drawImage(src,0,0,c.width,c.height);return x.getImageData(0,0,c.width,c.height).data}
+function addHist(H,d){for(let i=0;i<d.length;i+=4){H[0][d[i]]++;H[1][d[i+1]]++;H[2][d[i+2]]++}}
+function q(h,p){let n=0;for(const v of h)n+=v;let t=n*p/100,a=0;for(let i=0;i<256;i++){a+=h[i];if(a>=t)return i/255}return 1}
+function chroma(d,pts){let s=0,n=0;for(let i=0;i<d.length;i+=16){let r=d[i]/255,g=d[i+1]/255,b=d[i+2]/255;
+  if(pts){r=pl(r,pts[0]);g=pl(g,pts[1]);b=pl(b,pts[2])}s+=Math.max(r,g,b)-Math.min(r,g,b);n++}return s/n}
+function pl(v,P){for(let i=0;i<P.length-1;i++)if(v<=P[i+1][0])return P[i][1]+(P[i+1][1]-P[i][1])*Math.min(1,Math.max(0,(v-P[i][0])/Math.max(P[i+1][0]-P[i][0],1e-4)));return P[P.length-1][1]}
+// reference still: drop letterbox / pillarbox bars so they don't drag the black point down
+function grabRef(im){const w=im.naturalWidth,h=im.naturalHeight,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(im,0,0);
+ const d=x.getImageData(0,0,w,h).data,lum=(i)=>0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+ const row=y=>{let s=0;for(let X=0;X<w;X+=4)s+=lum((y*w+X)*4);return s/Math.ceil(w/4)},col=X=>{let s=0;for(let y=0;y<h;y+=4)s+=lum((y*w+X)*4);return s/Math.ceil(h/4)};
+ let t=0,b=h-1,l=0,r=w-1;while(t<h*0.3&&row(t)<10)t++;while(b>h*0.7&&row(b)<10)b--;while(l<w*0.3&&col(l)<10)l++;while(r>w*0.7&&col(r)<10)r--;
+ const cw=r-l+1,ch=b-t+1,o=document.createElement('canvas');o.width=W2;o.height=Math.round(W2*ch/cw);const ox=o.getContext('2d');ox.drawImage(c,l,t,cw,ch,0,0,o.width,o.height);
+ grabRef.cropped=(t>0||l>0||b<h-1||r<w-1);return ox.getImageData(0,0,o.width,o.height).data}
+const once=(el,ev)=>new Promise(r=>el.addEventListener(ev,r,{once:true}));
+async function computeMatch(){const msg=document.getElementById('refMsg');if(!refImg)return;msg.textContent='Measuring video…';
+ const Hv=[0,1,2].map(()=>new Uint32Array(256)),frames=[];
+ if(isImg){const d=grab(pic,pic.naturalWidth,pic.naturalHeight);addHist(Hv,d);frames.push(d)}
+ else{const v2=document.createElement('video');v2.muted=true;v2.preload='auto';v2.src=vid.currentSrc||vid.src;await once(v2,'loadeddata');const N=8;
+ for(let k=0;k<N;k++){v2.currentTime=v2.duration*(k+0.5)/N;await once(v2,'seeked');const d=grab(v2,v2.videoWidth,v2.videoHeight);addHist(Hv,d);frames.push(d)}}
+ const Hr=[0,1,2].map(()=>new Uint32Array(256)),rd=grabRef(refImg);addHist(Hr,rd);
+ const pts=[0,1,2].map(c=>{const Q=[2,25,50,75,98],xs=Q.map(p=>q(Hv[c],p)),ys=Q.map(p=>q(Hr[c],p));
+  const cl=v=>Math.min(1,Math.max(0,v));
+  const y0=cl(ys[0]-xs[0]*(ys[1]-ys[0])/Math.max(xs[1]-xs[0],1e-3)),y1=cl(ys[4]+(1-xs[4])*(ys[4]-ys[3])/Math.max(xs[4]-xs[3],1e-3));
+  const P=[[0,y0],...xs.map((x,i)=>[x,ys[i]]),[1,y1]];return P.filter((p,i)=>i===0||p[0]-P[i-1][0]>0.01)});
+ let cv2=0;for(const d of frames)cv2+=chroma(d,pts);cv2/=frames.length;
+ const msat=Math.min(1.6,Math.max(0.5,chroma(rd)/Math.max(cv2,1e-3)));
+ M={pts,msat};sync(false);
+ const pc=c=>Math.round(q(Hv[c],50)*255)+'→'+Math.round(q(Hr[c],50)*255);
+ msg.textContent=`Matched (mid R ${pc(0)}, G ${pc(1)}, B ${pc(2)}; saturation ×${msat.toFixed(2)})${grabRef.cropped?'; black bars on the still ignored':''}. Sliders were reset to Original so you see the pure match; add a preset on top only if you want.`;
+ document.getElementById('refRe').disabled=false;document.getElementById('refClear').disabled=false;}
+document.getElementById('refBtn').onclick=()=>document.getElementById('refFile').click();
+document.getElementById('refFile').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const im=new Image();
+ im.onload=()=>{refImg=im;const ob=[...document.querySelectorAll('#presets button')].find(x=>x.textContent==='Original');if(ob)pick('Original',PRE['Original'],false,ob);const th=document.getElementById('refThumb');th.src=im.src;th.style.display='block';computeMatch()};im.src=URL.createObjectURL(fl);e.target.value=''};
+document.getElementById('refRe').onclick=computeMatch;
+document.getElementById('refClear').onclick=()=>{M=null;refImg=null;document.getElementById('refThumb').style.display='none';
+ document.getElementById('refMsg').textContent='No reference loaded.';document.getElementById('refRe').disabled=true;document.getElementById('refClear').disabled=true;sync(false)};
+document.getElementById('mStr').oninput=e=>{document.getElementById('mStrV').textContent=(+e.target.value).toFixed(2);sync(false)};
+document.getElementById('export').onclick=async e=>{const b=e.target,m=document.getElementById('expMsg');b.disabled=true;
+ const t0=Date.now(),tick=setInterval(()=>m.textContent=`Exporting${curFile?' '+curFile.name:''}… ${((Date.now()-t0)/1000|0)}s`,500);
+ try{const r=await fetch('/api/export',{method:'POST',body:curFile||'',headers:{'X-Filter':encodeURIComponent(filter()),
+   'X-Name':encodeURIComponent(curFile?curFile.name:''),'X-Preset':encodeURIComponent(cur)}});
+  const j=await r.json();if(!r.ok)throw j.error||r.status;
+  const a=document.createElement('a');a.href=j.url;a.download=j.file;document.body.appendChild(a);a.click();a.remove();
+  m.innerHTML=`Done in ${j.sec}s → <a href="${j.url}" download>${j.file}</a><br><span style="font-size:11px">${j.path}</span>`;}
+ catch(err){m.textContent='Export failed: '+err}finally{clearInterval(tick);b.disabled=false}};
+document.getElementById('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
+document.body.ondragover=e=>e.preventDefault();document.body.ondrop=e=>{e.preventDefault();e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
+document.getElementById('snd').onclick=e=>{vid.muted=!vid.muted;e.target.textContent=vid.muted?'🔇 Sound off':'🔊 Sound on';if(!vid.muted&&vid.paused&&!isImg){vid.play();document.getElementById('play').textContent='Pause'}};
+document.getElementById('play').onclick=e=>{if(isImg)return;if(vid.paused){vid.play();e.target.textContent='Pause'}else{vid.pause();e.target.textContent='Play'}};
+document.getElementById('splitBtn').onclick=e=>{splitOn=!splitOn;e.target.classList.toggle('on',splitOn)};
+const sp=document.getElementById('split');let drag=false;sp.onmousedown=()=>drag=true;onmouseup=()=>drag=false;
+onmousemove=e=>{if(!drag)return;const r=cv.getBoundingClientRect();split=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))};
+cv.onclick=e=>{const r=cv.getBoundingClientRect();split=(e.clientX-r.left)/r.width};
+</script></body></html>
