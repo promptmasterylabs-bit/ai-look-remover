@@ -9,7 +9,7 @@ canvas{display:block;max-width:100%;max-height:calc(100vh - 90px)}
 #split{position:absolute;top:0;bottom:0;width:2px;background:#fff8;cursor:ew-resize}
 #split:after{content:'';position:absolute;top:50%;left:-9px;width:20px;height:20px;border-radius:50%;background:#fff;transform:translateY(-50%)}
 .lbl{position:absolute;top:8px;padding:2px 8px;background:#000a;border-radius:4px;font-size:12px}
-#controls{display:flex;gap:10px;align-items:center;margin-top:10px}
+#controls{position:relative;z-index:2;display:flex;gap:10px;align-items:center;margin-top:10px}
 button{background:#2a2a2a;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit}
 button:hover{border-color:var(--acc)}button.on{border-color:var(--acc);color:var(--acc)}
 aside{width:340px;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px;overflow:auto}
@@ -19,7 +19,7 @@ h2{font-size:14px;margin:0 0 10px}h3{font-size:11px;text-transform:uppercase;let
 input[type=range]{width:100%;accent-color:var(--acc)}
 #presets{display:flex;flex-wrap:wrap;gap:6px}
 textarea{width:100%;height:96px;background:#111;color:#cfe8ff;border:1px solid var(--line);border-radius:6px;font:11px/1.4 Consolas,monospace;padding:8px;resize:vertical}
-#drop{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--mute)}
+#drop{position:absolute;inset:0;z-index:1;cursor:pointer;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--mute)}
 .hint{color:var(--mute);font-size:12px}
 #mine{display:flex;flex-wrap:wrap;gap:6px}#mine .p{display:inline-flex}#mine .p button:first-child{border-radius:6px 0 0 6px}
 #mine .p button.x{border-radius:0 6px 6px 0;border-left:0;padding:6px 7px;color:var(--mute)}#mine .p button.x:hover{color:#ff7b7b;border-color:#ff7b7b}
@@ -35,7 +35,7 @@ button:disabled{opacity:.45;cursor:default}#expMsg a{color:var(--acc)}
     <button id="splitBtn" class="on">Split view</button>
     <label class="hint">Video or photo: <input type="file" id="file" accept="video/*,image/*"></label>
   </div>
-  <div id="drop"><b style="font-size:16px">Drop a video or photo here</b>or use the file button below.</div>
+  <div id="drop"><b style="font-size:16px">Drop a video or photo here</b>or click anywhere here to choose a file.</div>
 </div>
 <aside>
   <h2>AI Look Remover</h2>
@@ -241,6 +241,7 @@ document.getElementById('export').onclick=async e=>{const b=e.target,m=document.
   const a=document.createElement('a');a.href=j.url;a.download=j.file;document.body.appendChild(a);a.click();a.remove();
   m.innerHTML=`Done in ${j.sec}s → <a href="${j.url}" download>${j.file}</a><br><span style="font-size:11px">${j.path}</span>`;}
  catch(err){m.textContent='Export failed: '+err}finally{clearInterval(tick);b.disabled=false}};
+document.getElementById('drop').onclick=()=>document.getElementById('file').click();
 document.getElementById('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
 document.body.ondragover=e=>e.preventDefault();document.body.ondrop=e=>{e.preventDefault();e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};
 document.getElementById('snd').onclick=e=>{vid.muted=!vid.muted;e.target.textContent=vid.muted?'🔇 Sound off':'🔊 Sound on';if(!vid.muted&&vid.paused&&!isImg){vid.play();document.getElementById('play').textContent='Pause'}};
