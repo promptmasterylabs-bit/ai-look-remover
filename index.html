@@ -233,14 +233,16 @@ document.getElementById('refRe').onclick=computeMatch;
 document.getElementById('refClear').onclick=()=>{M=null;refImg=null;document.getElementById('refThumb').style.display='none';
  document.getElementById('refMsg').textContent='No reference loaded.';document.getElementById('refRe').disabled=true;document.getElementById('refClear').disabled=true;sync(false)};
 document.getElementById('mStr').oninput=e=>{document.getElementById('mStrV').textContent=(+e.target.value).toFixed(2);sync(false)};
-document.getElementById('export').onclick=async e=>{const b=e.target,m=document.getElementById('expMsg');b.disabled=true;
+document.getElementById('export').onclick=async e=>{const b=e.target,m=document.getElementById('expMsg');
+ if(location.protocol==='file:'){m.textContent='Export needs the app server. Start it with "Start AI Look Remover.bat" (Windows) or ./start.sh (Mac/Linux), then use the page it opens.';return}
+ b.disabled=true;
  const t0=Date.now(),tick=setInterval(()=>m.textContent=`Exporting${curFile?' '+curFile.name:''}… ${((Date.now()-t0)/1000|0)}s`,500);
  try{const r=await fetch('/api/export',{method:'POST',body:curFile||'',headers:{'X-Filter':encodeURIComponent(filter()),
    'X-Name':encodeURIComponent(curFile?curFile.name:''),'X-Preset':encodeURIComponent(cur)}});
   const j=await r.json();if(!r.ok)throw j.error||r.status;
   const a=document.createElement('a');a.href=j.url;a.download=j.file;document.body.appendChild(a);a.click();a.remove();
   m.innerHTML=`Done in ${j.sec}s → <a href="${j.url}" download>${j.file}</a><br><span style="font-size:11px">${j.path}</span>`;}
- catch(err){m.textContent='Export failed: '+err}finally{clearInterval(tick);b.disabled=false}};
+ catch(err){m.textContent='Export failed: '+(String(err).includes('fetch')?'cannot reach the app server. Is the black launcher window still open?':err)}finally{clearInterval(tick);b.disabled=false}};
 document.getElementById('drop').onclick=()=>document.getElementById('file').click();
 document.getElementById('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
 document.body.ondragover=e=>e.preventDefault();document.body.ondrop=e=>{e.preventDefault();e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])};

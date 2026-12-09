@@ -121,13 +121,20 @@ class H(SimpleHTTPRequestHandler):
             if is_img:
                 cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", filt, "-frames:v", "1", str(out)]
             else:
-                cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", filt,
+                # H.264 / yuv420p needs even width and height; re-encode audio so any source (PCM .mov, Opus .webm) fits in .mp4
+                cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+                       "-vf", filt + ",scale=trunc(iw/2)*2:trunc(ih/2)*2",
                        "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
-                       "-c:a", "copy", str(out)]
+                       "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
             t = time.time()
-            r = subprocess.run(cmd, capture_output=True, text=True)
-            if tmp:
-                os.remove(tmp)
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True)
+            except FileNotFoundError:
+                return self.send_json({"error": "ffmpeg was not found. Install ffmpeg and make sure it is on your PATH "
+                                       "(see the README), then restart the app."}, 500)
+            finally:
+                if tmp and os.path.exists(tmp):
+                    os.remove(tmp)
             if r.returncode:
                 return self.send_json({"error": r.stderr[-800:]}, 500)
             return self.send_json({"file": out.name, "path": str(out), "url": "/out/" + out.name,
